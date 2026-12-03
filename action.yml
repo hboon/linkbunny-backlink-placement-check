@@ -1,5 +1,5 @@
 name: LinkBunny Backlink Placement Check
-description: Check that a public page links to an expected URL with rel=nofollow, using LinkBunny's free hosted checker.
+description: Check that an expected backlink is still on a public page, plus its rel=nofollow and optional anchor text. No token needed.
 author: LinkBunny
 branding:
   icon: link

@@ -1,6 +1,8 @@
 # LinkBunny Backlink Placement Check
 
-This GitHub Action checks that one published page links to one URL you expect. It also checks the link's `rel=nofollow` and, optionally, its anchor text. The step fails when the link is missing or doesn't match. Use it after a deploy to catch a link that a template change, CMS edit or content rewrite removed.
+This GitHub Action checks whether a backlink you expect is still on a public page. Give it the page URL and the URL the link should point to. It also checks the link's `rel=nofollow` and, optionally, its anchor text. The step fails when the link is missing or doesn't match.
+
+Run it after a deploy or on demand. It catches a link that a template change, CMS edit or content rewrite removed, on your own page or on a partner page that links to you.
 
 The action calls [LinkBunny's](https://getlinkbunny.com) free hosted checker, the same one behind the [backlink placement checker](https://getlinkbunny.com/tools/backlink-placement-checker) and the `inspect_placement` tool on `https://mcp.getlinkbunny.com/mcp`. You don't need an account, subscription or token, and the action doesn't need any `GITHUB_TOKEN` permissions.
 
