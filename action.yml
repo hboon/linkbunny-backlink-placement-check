@@ -20,14 +20,14 @@ inputs:
     required: false
     default: "true"
   fail-on-error:
-    description: Fail the step when the check cannot be completed (page not or only partly inspectable, checker unavailable, rate limited or timed out).
+    description: Fail the step when the check cannot be completed (page not or only partly inspectable, too many matching links, checker unavailable, rate limited or timed out).
     required: false
     default: "true"
 outputs:
   result:
     description: pass, fail or error.
   reason:
-    description: link_present, link_missing, nofollow_missing, anchor_mismatch, source_not_inspected, source_partially_inspected, invalid_input, invalid_request, check_failed, rate_limited, unavailable, timeout or invalid_response.
+    description: link_present, link_missing, nofollow_missing, anchor_mismatch, source_not_inspected, source_partially_inspected, matches_truncated, invalid_input, invalid_request, check_failed, rate_limited, unavailable, timeout or invalid_response.
   match-count:
     description: Number of links to the expected URL in the fetched HTML, up to 100 (empty when the checker returned no result).
   nofollow-count:

@@ -38,6 +38,53 @@ jobs:
 
 For stricter supply-chain control, pin the action to a full commit SHA instead of `@v1`.
 
+## Weekly check of a published link
+
+Once a partner page links to you, a weekly run tells you if the link goes away. This workflow checks one page for one link every Monday. It can also be started by hand.
+
+```yaml
+name: Weekly backlink check
+
+on:
+  schedule:
+    - cron: "23 6 * * 1" # Mondays at 06:23 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  placement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - id: placement
+        uses: hboon/linkbunny-backlink-placement-check@v1
+        with:
+          page-url: "https://partner.example.org/resources"
+          expected-url: "https://example.com/"
+      - if: always()
+        run: |
+          case "$RESULT/$REASON" in
+            pass/*) echo "Link present." ;;
+            fail/*) echo "Link missing or changed: $REASON" ;;
+            error/invalid_input | error/invalid_request) echo "Fix page-url or expected-url: $REASON" ;;
+            *) echo "Check not completed, so the link may still be there: ${REASON:-no result}" ;;
+          esac
+        env:
+          RESULT: ${{ steps.placement.outputs.result }}
+          REASON: ${{ steps.placement.outputs.reason }}
+```
+
+Quote both URLs so YAML reads each one as a single string. Keep one page and one expected URL per workflow, and don't schedule it more often than weekly or wrap it in a retry loop. Next week's run is the retry.
+
+A failed run has one of three causes:
+
+- `fail` means the fetched page no longer has a matching link (`link_missing`), or a matching link lacks `nofollow` (`nofollow_missing`) or the expected anchor text (`anchor_mismatch`).
+- `invalid_input` or `invalid_request` means the URLs in the workflow are wrong. Fix them before the next run.
+- Any other `error` means the checker couldn't finish, for example a timeout, a rate limit or too many matching links to decide the result. The link may still be there. Open the page yourself or wait for next week's run.
+
+Leave `fail-on-error` at its default of `true` here. Setting it to `false` turns an unfinished check into a passing step with a warning. It doesn't change how `pass` or `fail` are decided.
+
 ## Inputs
 
 | Input                  | Required | Default | Description                                                                                                                                  |
@@ -52,12 +99,12 @@ Only use public URLs. Leave out URLs that contain tokens, signed parameters or p
 
 ## Outputs
 
-| Output           | Values                                                                                                                                                                                                                                          |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `result`         | `pass`, `fail` or `error`                                                                                                                                                                                                                       |
-| `reason`         | `link_present`, `link_missing`, `nofollow_missing`, `anchor_mismatch`, `source_not_inspected`, `source_partially_inspected`, `invalid_input`, `invalid_request`, `check_failed`, `rate_limited`, `unavailable`, `timeout` or `invalid_response` |
-| `match-count`    | Number of links to `expected-url` in the fetched HTML, up to 100. Empty when the checker returned no result.                                                                                                                                    |
-| `nofollow-count` | Number of those links with `rel=nofollow`. Empty when the checker returned no result.                                                                                                                                                           |
+| Output           | Values                                                                                                                                                                                                                                                               |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`         | `pass`, `fail` or `error`                                                                                                                                                                                                                                            |
+| `reason`         | `link_present`, `link_missing`, `nofollow_missing`, `anchor_mismatch`, `source_not_inspected`, `source_partially_inspected`, `matches_truncated`, `invalid_input`, `invalid_request`, `check_failed`, `rate_limited`, `unavailable`, `timeout` or `invalid_response` |
+| `match-count`    | Number of links to `expected-url` in the fetched HTML, up to 100. Empty when the checker returned no result.                                                                                                                                                         |
+| `nofollow-count` | Number of those links with `rel=nofollow`. Empty when the checker returned no result.                                                                                                                                                                                |
 
 Outputs contain only these fixed values and counts, never text from the checked page. The job summary and log list each matching link's anchor text, `rel` values, `nofollow` and `href`. Page text there is escaped and treated as data.
 
@@ -65,16 +112,16 @@ Outputs contain only these fixed values and counts, never text from the checked 
 
 - `pass`: the fetched HTML links to `expected-url`, every such link has `rel=nofollow` (unless `require-nofollow` is `false`), and one has the expected anchor text if you set it.
 - `fail`: no link to `expected-url` in the fetched HTML (`link_missing`), a link without `nofollow` (`nofollow_missing`) or no link with the expected anchor text (`anchor_mismatch`).
-- `error`: the check couldn't be completed. For example, the page returned a 404 or couldn't be fetched (`source_not_inspected`), the page had over 5,000 links and no match among those inspected (`source_partially_inspected`), the shared checker hit its rate limit (`rate_limited`) or was overloaded or unreachable (`unavailable`), or it didn't answer within 30 seconds (`timeout`). An error doesn't mean the link is missing. The action doesn't retry.
+- `error`: the check couldn't be completed. For example, the page returned a 404 or couldn't be fetched (`source_not_inspected`), only part of the page could be inspected (over 5,000 links or a very long URL) and the uninspected links could change the result (`source_partially_inspected`), the page had more than 100 links to `expected-url` and the result depends on the ones the checker didn't return (`matches_truncated`), the shared checker hit its rate limit (`rate_limited`) or was overloaded or unreachable (`unavailable`), or it didn't answer within 30 seconds (`timeout`). An error doesn't mean the link is missing. The action doesn't retry.
 
 ## Limits
 
 - It reads fetched HTML only and doesn't run JavaScript. A link that only appears after the page renders counts as missing.
 - Links to `expected-url` also match URLs in its redirect chain. If `expected-url` now redirects elsewhere, a link to the redirect target also passes. Links with a different path or query string don't match.
 - The summary shows the HTTP status of `expected-url`, but the result doesn't depend on it.
-- The checker returns at most 100 matching links, and the `nofollow` requirement applies to those.
-- One run checks one page and one destination. Add more steps for more links. It doesn't crawl or schedule checks.
-- The hosted checker is shared by everyone and rate-limited. Run it after deploys or on demand, not on a tight schedule. Set `fail-on-error: false` if a busy checker shouldn't block your workflow.
+- The checker returns at most 100 matching links. When a page has more, a link without `nofollow` among the returned ones still fails, and a result that depends on the rest is an error (`matches_truncated`).
+- One run checks one page and one destination. Add more steps for more links. It doesn't crawl. For repeat checks, put it in a scheduled workflow like the weekly one above.
+- The hosted checker is shared by everyone and rate-limited. Run it after deploys, on demand or on a schedule no more often than weekly. Set `fail-on-error: false` if a busy checker shouldn't block your workflow.
 - It says nothing about indexing, rankings or how long a link will stay up.
 - It can't edit sites or repositories, and it can't access LinkBunny accounts.
 

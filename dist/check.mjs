@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 export const CHECKER_ENDPOINT = "https://mcp.getlinkbunny.com/mcp";
-export const ACTION_VERSION = "1.0.0";
+export const ACTION_VERSION = "1.0.2";
 export const MCP_PROTOCOL_VERSION = "2025-11-25";
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const MAX_RESPONSE_BYTES = 1_000_000;
 export const MAX_URL_LENGTH = 2_048;
 export const MAX_ANCHOR_INPUT_LENGTH = 500;
 const MAX_REPORTED_MATCHES = 10;
+// The hosted checker returns at most this many matches. Older checker builds
+// omit matchesTruncated, so a full list from them may hide further matches.
+const CHECKER_MAX_MATCHES = 100;
 const MAX_DISPLAY_LENGTH = 300;
 export class InputError extends Error {
 }
@@ -130,10 +133,22 @@ export function parsePlacementData(value) {
     const source = parseFetch(value.source);
     const destination = parseFetch(value.destination);
     const matches = value.matches.map(parseMatch);
-    if (!source || !destination || matches.some((match) => match === null)) {
+    const issues = value.issues;
+    if (!source ||
+        !destination ||
+        matches.some((match) => match === null) ||
+        !Array.isArray(issues) ||
+        !issues.every((issue) => typeof issue === "string")) {
         return null;
     }
     if ((value.outcome === "found") !== matches.length > 0) {
+        return null;
+    }
+    const matchesTruncated = value.matchesTruncated === undefined
+        ? matches.length >= CHECKER_MAX_MATCHES
+        : value.matchesTruncated;
+    if (typeof matchesTruncated !== "boolean" ||
+        (matchesTruncated && value.outcome !== "found")) {
         return null;
     }
     return {
@@ -141,9 +156,8 @@ export function parsePlacementData(value) {
         source,
         destination,
         matches: matches,
-        partiallyInspected: Array.isArray(value.issues) &&
-            value.issues.some((issue) => typeof issue === "string" &&
-                issue.startsWith(PARTIAL_INSPECTION_ISSUE_PREFIX)),
+        matchesTruncated,
+        partiallyInspected: issues.some((issue) => issue.startsWith(PARTIAL_INSPECTION_ISSUE_PREFIX)),
     };
 }
 function errorEvaluation(reason) {
@@ -189,12 +203,22 @@ export function evaluateEnvelope({ envelope, inputs, }) {
         return { result: "fail", reason: "link_missing", ...counted };
     }
     const expectedAnchorText = inputs.expectedAnchorText;
-    if (expectedAnchorText &&
-        !data.matches.some((match) => normalizeText(match.anchorText) === expectedAnchorText)) {
+    const anchorFound = !expectedAnchorText ||
+        data.matches.some((match) => normalizeText(match.anchorText) === expectedAnchorText);
+    const unseenMatchesReason = data.partiallyInspected
+        ? "source_partially_inspected"
+        : data.matchesTruncated
+            ? "matches_truncated"
+            : null;
+    if (!anchorFound && !unseenMatchesReason) {
         return { result: "fail", reason: "anchor_mismatch", ...counted };
     }
     if (inputs.requireNofollow && nofollowCount < matchCount) {
         return { result: "fail", reason: "nofollow_missing", ...counted };
+    }
+    // Unseen matches could hold the expected anchor or lack nofollow.
+    if (unseenMatchesReason && (!anchorFound || inputs.requireNofollow)) {
+        return { result: "error", reason: unseenMatchesReason, ...counted };
     }
     return { result: "pass", reason: "link_present", ...counted };
 }
@@ -289,7 +313,8 @@ const REASON_MESSAGES = {
     nofollow_missing: "At least one link to the expected URL is missing rel=nofollow.",
     anchor_mismatch: "No link to the expected URL has the expected anchor text.",
     source_not_inspected: "The page could not be inspected (fetch failed or non-2xx status), so the link was not checked.",
-    source_partially_inspected: "Only part of the page could be inspected (over 5,000 links or very long URLs), so a missing link was not confirmed.",
+    source_partially_inspected: "Only part of the page could be inspected (over 5,000 links or very long URLs), and the links that weren't inspected could change the result.",
+    matches_truncated: "The page has more links to the expected URL than the checker returns, so the unreturned links could not be checked.",
     invalid_input: "The action inputs are invalid.",
     invalid_request: "The checker rejected the URLs. Use two public HTTPS URLs.",
     check_failed: "The checker could not complete the check.",
